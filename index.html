@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>Tyczka w terenie</title>
+<meta name="description" content="Zaznacz punkt na mapie, a potem znajdź go w terenie przez kamerę telefonu.">
+<meta name="theme-color" content="#c8102e">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='13' width='6' height='32' fill='%23c8102e'/%3E%3Crect x='13' y='8' width='6' height='8' fill='%23fff'/%3E%3Crect x='13' y='24' width='6' height='8' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#17181a);--ink:light-dark(#141414,#f4f4f2);--soft:light-dark(#5a5a58,#b3b3ae);--line:light-dark(#dcdcd8,#3a3b3e);--red:#c8102e;
+--stripe:repeating-linear-gradient(to top,var(--red) 0 14px,#fff 14px 28px)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
+body{background:var(--bg);color:var(--ink);font:500 16px/1.4 "Barlow Semi Condensed","Roboto Condensed",system-ui,sans-serif}
+[hidden]{display:none!important}
+button,input{font:inherit;color:inherit}
+button{min-height:44px;border:0;border-radius:8px;background:none;cursor:pointer;touch-action:manipulation}
+button:focus-visible,input:focus-visible{outline:3px solid #2b7de9;outline-offset:2px}
+.main{background:var(--red);color:#fff;font-weight:700;font-size:18px;padding:0 18px;min-height:52px}
+.plain{border:1.5px solid var(--line);padding:0 14px;font-weight:600}
+
+/* mapa */
+#mapView{position:absolute;inset:0;display:flex;flex-direction:column}
+#mapBox{position:relative;flex:1}
+#map{position:absolute;inset:0;background:var(--line);font:inherit}
+#find{position:absolute;z-index:1000;top:max(12px,env(safe-area-inset-top));left:12px;right:12px}
+#find form{display:flex;background:var(--bg);border-radius:10px;box-shadow:0 1px 6px #0005}
+#q{flex:1;border:0;background:none;padding:0 14px;height:50px;font-size:17px;outline-offset:-3px;border-radius:10px}
+#find button{padding:0 16px;font-weight:700}
+#hits{margin:6px 0 0;padding:0;list-style:none;background:var(--bg);border-radius:10px;box-shadow:0 1px 6px #0005;overflow:hidden}
+#hits button{width:100%;text-align:left;padding:10px 14px;border-radius:0}
+#hits li+li{border-top:1px solid var(--line)}
+#hits p{margin:0;padding:12px 14px}
+#side{position:absolute;z-index:1000;right:12px;bottom:28px;display:grid;gap:10px}
+#side button{min-width:50px;height:50px;padding:0 12px;background:var(--bg);box-shadow:0 1px 6px #0005;font-weight:600;border-radius:10px;justify-self:end}
+#side svg{display:block;width:26px;height:26px}
+#panel{background:var(--bg);padding:12px 16px max(14px,env(safe-area-inset-bottom))}
+.chips{display:flex;gap:8px;overflow-x:auto;margin:0 -16px 12px;padding:0 16px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chips button{flex:none;max-width:210px;border:1.5px solid var(--line);padding:0 14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chips [aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#name{width:100%;border:0;border-bottom:1.5px solid var(--line);background:none;font-size:24px;font-weight:700;height:44px;padding:0;border-radius:0}
+#facts{margin:8px 0 12px;color:var(--soft)}
+.row{display:flex;gap:10px}.row .main{flex:1}
+#empty h1{font-size:26px;line-height:1.1;margin:4px 0 6px}
+#empty p{margin:0 0 12px;color:var(--soft)}
+.pin{width:8px!important;height:46px!important;margin:-46px 0 0 -4px!important;background:repeating-linear-gradient(to top,var(--red) 0 9px,#fff 9px 18px);border:1px solid #0009;border-radius:2px}
+.pin::after{content:"";position:absolute;inset:-6px -18px}
+.pin.on{width:12px!important;height:64px!important;margin:-64px 0 0 -6px!important;background:repeating-linear-gradient(to top,var(--red) 0 13px,#fff 13px 26px);box-shadow:0 0 0 3px #fff,0 0 0 4px #0009}
+.leaflet-tooltip{font:600 14px/1.2 "Barlow Semi Condensed",system-ui,sans-serif;color:#141414;padding:3px 7px}
+.me{pointer-events:none}.me svg{position:absolute;left:0;top:0;overflow:visible}
+
+/* kamera */
+#camView{position:absolute;inset:0;background:#26282b;color:#fff;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+#vid{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#tape{position:absolute;left:0;top:0;width:100%;height:calc(56px + env(safe-area-inset-top));padding-top:env(safe-area-inset-top);background:#000a}
+.pole{position:absolute;left:0;top:0;width:0;height:0;cursor:pointer;will-change:transform}
+.pole i{position:absolute;bottom:0;left:-4px;width:8px;background:var(--stripe);outline:1px solid #000a;border-radius:2px}
+.pole u{position:absolute;left:-16px;top:-5px;width:32px;height:10px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #000a}
+.pole b{position:absolute;left:0;transform:translate(-50%,0);white-space:nowrap;background:#fff;color:#141414;padding:3px 9px 4px;border-radius:5px;font-weight:600;font-size:15px;line-height:1.2;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.pole.on i{left:-7px;width:14px;background:repeating-linear-gradient(to top,var(--red) 0 22px,#fff 22px 44px)}
+.pole.on b{background:var(--red);color:#fff;font-size:18px;font-weight:700}
+#arrow{position:absolute;top:50%;width:84px;height:84px;margin-top:-42px;background:var(--red);border-radius:50%;display:grid;place-items:center;pointer-events:none}
+#arrow svg{width:46px;height:46px}
+#hud{position:absolute;left:0;right:0;bottom:0;padding:12px 16px max(14px,env(safe-area-inset-bottom));background:#000b}
+#hud .plain{border-color:#fff6}
+#hud .chips button{border-color:#fff6}
+#hud .chips [aria-pressed=true]{background:#fff;color:#141414;border-color:#fff}
+#say{font-size:30px;font-weight:700;line-height:1.1;margin:0}
+#sub{margin:4px 0 12px;color:#e2e2de}
+#hud .row button{flex:1}
+#cal p{margin:0 0 10px}
+#cal label{display:block;margin-bottom:12px}
+#cal input{width:100%;height:36px;accent-color:var(--red);display:block}
+#note{position:absolute;left:16px;right:16px;top:calc(72px + env(safe-area-inset-top));background:#fff;color:#141414;border-radius:8px;padding:12px 14px}
+#toast{position:absolute;z-index:2000;left:12px;right:12px;top:calc(74px + env(safe-area-inset-top));margin:auto;max-width:420px;background:#141414;color:#fff;border-radius:8px;padding:4px 6px 4px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:48px}
+#toast button{color:#ff9aa8;font-weight:700;padding:0 12px}
+@media(orientation:landscape) and (max-height:500px){#hud{right:auto;width:330px;top:56px;overflow:auto}#panel{max-height:52vh;overflow:auto}}
+</style>
+</head>
+<body>
+
+<main id="mapView">
+  <div id="mapBox">
+    <div id="map"></div>
+    <div id="find">
+      <form id="ff"><input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Adres lub współrzędne" aria-label="Szukaj adresu lub współrzędnych"><button>Szukaj</button></form>
+      <ul id="hits" hidden></ul>
+    </div>
+    <div id="side">
+      <button id="layer">Satelita</button>
+      <button id="locate" aria-label="Pokaż, gdzie jestem"><svg viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="13" cy="13" r="7"/><path d="M13 1v6M13 19v6M1 13h6M19 13h6"/></svg></button>
+    </div>
+  </div>
+  <section id="panel">
+    <div id="empty">
+      <h1>Dotknij mapy, żeby wbić tyczkę</h1>
+      <p>Potem włącz kamerę i rozejrzyj się. Zobaczysz tyczkę tam, gdzie punkt jest naprawdę.</p>
+      <button id="here0" class="plain">Zaznacz miejsce, w którym stoję</button>
+    </div>
+    <div id="point" hidden>
+      <div class="chips" id="chipsM"></div>
+      <input id="name" maxlength="60" autocomplete="off" aria-label="Nazwa punktu">
+      <p id="facts"></p>
+      <div class="row"><button id="toCam" class="main">Pokaż w kamerze</button><button id="del" class="plain">Usuń</button></div>
+    </div>
+  </section>
+</main>
+
+<main id="camView" hidden>
+  <video id="vid" playsinline muted autoplay></video>
+  <div id="poles"></div>
+  <div id="arrow" hidden><svg viewBox="0 0 46 46" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 7l16 16-16 16"/></svg></div>
+  <canvas id="tape"></canvas>
+  <div id="note" role="status" hidden></div>
+  <section id="hud">
+    <div id="aim">
+      <div class="chips" id="chipsC"></div>
+      <p id="say"></p><p id="sub"></p>
+      <div class="row"><button id="toMap" class="plain">Mapa</button><button id="toCal" class="plain">Popraw kierunek</button></div>
+    </div>
+    <div id="cal" hidden>
+      <p><strong>Przesuń palcem po obrazie</strong>, aż tyczka stanie w miejscu, które rozpoznajesz. Najlepiej użyj czegoś odległego, np. komina lub wieży zaznaczonej na mapie.</p>
+      <label>Kąt widzenia kamery: <span id="fovT"></span><input id="fov" type="range" min="45" max="90" step="1"></label>
+      <div class="row"><button id="calReset" class="plain">Wyzeruj</button><button id="calOk" class="main">Gotowe</button></div>
+    </div>
+  </section>
+</main>
+
+<div id="toast" role="status" hidden><span></span><button>Cofnij</button></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const $ = id => document.getElementById(id), RAD = Math.PI / 180;
+const wrap = d => ((d + 180) % 360 + 360) % 360 - 180;       // kąt do zakresu -180..180
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+
+/* ---------- Deklinacja magnetyczna: model WMM2025 (ważny do końca 2029) ----------
+   Kompas telefonu pokazuje północ magnetyczną, mapa geograficzną. W Polsce różnica to ok. 5-8 stopni. */
+const COF = [-29351.8,0,12,0,-1410.8,4545.4,9.7,-21.5,-2556.6,0,-11.6,0,2951.1,-3133.6,-5.2,-27.7,1649.3,-815.1,-8,-12.1,1361,0,-1.3,0,-2404.1,-56.6,-4.2,4,1243.8,237.5,0.4,-0.3,453.6,-549.5,-15.6,-4.1,895,0,-1.6,0,799.5,278.6,-2.4,-1.1,55.7,-133.9,-6,4.1,-281.1,212,5.6,1.6,12.1,-375.6,-7,-4.4,-233.2,0,0.6,0,368.9,45.4,1.4,-0.5,187.2,220.2,0,2.2,-138.7,-122.9,0.6,0.4,-142,43,2.2,1.7,20.9,106.1,0.9,1.9,64.4,0,-0.2,0,63.8,-18.4,-0.4,0.3,76.9,16.8,0.9,-1.6,-115.7,48.8,1.2,-0.4,-40.9,-59.8,-0.9,0.9,14.9,10.9,0.3,0.7,-60.7,72.7,0.9,0.9,79.5,0,-0,0,-77,-48.9,-0.1,0.6,-8.8,-14.4,-0.1,0.5,59.3,-1,0.5,-0.8,15.8,23.4,-0.1,0,2.5,-7.4,-0.8,-1,-11.1,-25.1,-0.8,0.6,14.2,-2.3,0.8,-0.2,23.2,0,-0.1,0,10.8,7.1,0.2,-0.2,-17.5,-12.6,0,0.5,2,11.4,0.5,-0.4,-21.7,-9.7,-0.1,0.4,16.9,12.7,0.3,-0.5,15,0.7,0.2,-0.6,-16.8,-5.2,-0,0.3,0.9,3.9,0.2,0.2,4.6,0,-0,0,7.8,-24.8,-0.1,-0.3,3,12.2,0.1,0.3,-0.2,8.3,0.3,-0.3,-2.5,-3.3,-0.3,0.3,-13.1,-5.2,0,0.2,2.4,7.2,0.3,-0.1,8.6,-0.6,-0.1,-0.2,-8.7,0.8,0.1,0.4,-12.9,10,-0.1,0.1,-1.3,0,0.1,0,-6.4,3.3,0,0,0.2,0,0.1,-0,2,2.4,0.1,-0.2,-1,5.3,-0,0.1,-0.6,-9.1,-0.3,-0.1,-0.9,0.4,0,0.1,1.5,-4.2,-0.1,0,0.9,-3.8,-0.1,-0.1,-2.7,0.9,-0,0.2,-3.9,-9.1,-0,-0,2.9,0,0,0,-1.5,0,-0,-0,-2.5,2.9,0,0.1,2.4,-0.6,0,-0,-0.6,0.2,0,0.1,-0.1,0.5,-0.1,-0,-0.6,-0.3,0,-0,-0.1,-1.2,-0,0.1,1.1,-1.7,-0.1,-0,-1,-2.9,-0.1,0,-0.2,-1.8,-0.1,0,2.6,-2.3,-0.1,0,-2,0,0,0,-0.2,-1.3,0,-0,0.3,0.7,-0,0,1.2,1,-0,-0.1,-1.3,-1.4,-0,0.1,0.6,-0,-0,-0,0.6,0.6,0.1,-0,0.5,-0.1,-0,-0,-0.1,0.8,0,0,-0.4,0.1,0,-0,-0.2,-1,-0.1,-0,-1.3,0.1,-0,0,-0.7,0.2,-0.1,-0.1];
+function declination(lat, lon, year) {
+  const f = 1 / 298.257223563, e2 = f * (2 - f), ph = lat * RAD, la = lon * RAD, dt = year - 2025;
+  const Rc = 6378137 / Math.sqrt(1 - e2 * Math.sin(ph) ** 2);
+  const p = Rc * Math.cos(ph), z = Rc * (1 - e2) * Math.sin(ph), r = Math.hypot(p, z), phc = Math.asin(z / r);
+  const ct = Math.sin(phc), st = Math.max(Math.cos(phc), 1e-6), P = [[1]], D = [[0]], S = [[1]];
+  let X = 0, Y = 0, Z = 0, i = 0;
+  for (let n = 1; n <= 12; n++) {
+    P[n] = []; D[n] = []; S[n] = [];
+    for (let m = 0; m <= n; m++) {
+      if (m === n) {
+        P[n][n] = st * P[n - 1][n - 1];
+        D[n][n] = st * D[n - 1][n - 1] + ct * P[n - 1][n - 1];
+      } else {
+        const K = n > 1 ? ((n - 1) ** 2 - m * m) / ((2 * n - 1) * (2 * n - 3)) : 0;
+        P[n][m] = ct * P[n - 1][m] - (K ? K * (P[n - 2][m] || 0) : 0);
+        D[n][m] = ct * D[n - 1][m] - st * P[n - 1][m] - (K ? K * (D[n - 2][m] || 0) : 0);
+      }
+      S[n][m] = m ? S[n][m - 1] * Math.sqrt((n - m + 1) * (m === 1 ? 2 : 1) / (n + m)) : S[n - 1][0] * (2 * n - 1) / n;
+      const g = (COF[i] + dt * COF[i + 2]) * S[n][m], h = (COF[i + 1] + dt * COF[i + 3]) * S[n][m]; i += 4;
+      const q = (6371200 / r) ** (n + 2), c = Math.cos(m * la), s = Math.sin(m * la);
+      X += q * (g * c + h * s) * D[n][m];
+      Y += q * m * (g * s - h * c) * P[n][m] / st;
+      Z -= q * (n + 1) * (g * c + h * s) * P[n][m];
+    }
+  }
+  return Math.atan2(Y, X * Math.cos(phc - ph) - Z * Math.sin(phc - ph)) / RAD;
+}
+
+/* ---------- Geometria ---------- */
+function distBear(a, b) {                                    // metry i azymut geograficzny z a do b
+  const f1 = a.lat * RAD, f2 = b.lat * RAD, dl = (b.lng - a.lng) * RAD;
+  const h = Math.sin((f2 - f1) / 2) ** 2 + Math.cos(f1) * Math.cos(f2) * Math.sin(dl / 2) ** 2;
+  return { d: 12742000 * Math.asin(Math.min(1, Math.sqrt(h))),
+    az: (Math.atan2(Math.sin(dl) * Math.cos(f2), Math.cos(f1) * Math.sin(f2) - Math.sin(f1) * Math.cos(f2) * Math.cos(dl)) / RAD + 360) % 360 };
+}
+const qmul = (a, b) => [a[0]*b[0]-a[1]*b[1]-a[2]*b[2]-a[3]*b[3], a[0]*b[1]+a[1]*b[0]+a[2]*b[3]-a[3]*b[2], a[0]*b[2]-a[1]*b[3]+a[2]*b[0]+a[3]*b[1], a[0]*b[3]+a[1]*b[2]-a[2]*b[1]+a[3]*b[0]];
+const conj = q => [q[0], -q[1], -q[2], -q[3]];
+const rot = (q, v) => qmul(qmul(q, [0, ...v]), conj(q)).slice(1);
+function euler(al, be, ga) {                                 // obrót telefon -> ziemia (x wschód, y północ, z góra)
+  const h = RAD / 2;
+  return qmul(qmul([Math.cos(al * h), 0, 0, Math.sin(al * h)], [Math.cos(be * h), Math.sin(be * h), 0, 0]), [Math.cos(ga * h), 0, Math.sin(ga * h), 0]);
+}
+const screenAngle = () => (screen.orientation?.angle ?? window.orientation ?? 0) * RAD;
+function toScreen(v, q, f, W, H) {                           // wektor w świecie -> piksele; z<=0 = za plecami
+  const d = rot(conj(q), v), t = screenAngle(), c = Math.cos(t), s = Math.sin(t), z = -d[2];
+  return { x: W / 2 + f * (c * d[0] - s * d[1]) / z, y: H / 2 - f * (s * d[0] + c * d[1]) / z, z };
+}
+const fmtD = d => d < 1000 ? Math.round(d) + ' m' : (d / 1000).toLocaleString('pl', { maximumFractionDigits: d < 10000 ? 2 : 1 }) + ' km';
+const SIDES = ['północ', 'północny wschód', 'wschód', 'południowy wschód', 'południe', 'południowy zachód', 'zachód', 'północny zachód'];
+
+/* ---------- Stan ---------- */
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+let pts = load('tyczki', []), sel = load('tyczki-sel', null), fov = load('tyczki-fov', 63), base = load('tyczki-map', 'osm');
+let me = null, meElev = null, decl = 0, fix = 0;             // fix = ręczna poprawka kompasu, tylko na tę sesję
+let q = null, qRaw = null, qTime = 0, absolute = false, gpsErr = '';
+let cam = false, stream = null, camErr = '', camStart = 0, calib = false, lock = null;
+const cur = () => pts.find(p => p.id === sel) || null;
+const save = () => { store('tyczki', pts); store('tyczki-sel', sel); };
+
+/* ---------- Mapa ---------- */
+const map = L.map('map', { zoomControl: false, attributionControl: true });
+map.attributionControl.setPrefix('');
+const last = load('tyczki-view', null);
+last ? map.setView([last[0], last[1]], last[2]) : map.setView([52.1, 19.3], 6);
+map.on('moveend', () => { const c = map.getCenter(); store('tyczki-view', [c.lat, c.lng, map.getZoom()]); });
+const LAYERS = {
+  osm: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxNativeZoom: 19, maxZoom: 21, attribution: '© OpenStreetMap' }),
+  sat: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 18, maxZoom: 21, attribution: 'Zdjęcia: Esri, Maxar, Earthstar Geographics' })
+};
+function setBase(b) { base = b; for (const k in LAYERS) k === b ? LAYERS[k].addTo(map) : LAYERS[k].remove(); $('layer').textContent = b === 'osm' ? 'Satelita' : 'Mapa'; store('tyczki-map', b); }
+setBase(base);
+$('layer').onclick = () => setBase(base === 'osm' ? 'sat' : 'osm');
+
+const pins = new Map();
+const line = L.polyline([], { color: '#c8102e', weight: 3, dashArray: '8 8', interactive: false }).addTo(map);
+const acc = L.circle([0, 0], { radius: 0, color: '#1668d6', weight: 1, fillOpacity: .12, interactive: false });
+const meMk = L.marker([0, 0], { interactive: false, zIndexOffset: 500, icon: L.divIcon({ className: 'me', iconSize: [0, 0], html: '<svg width="1" height="1"><path class="cone" d="M0 0L-26-62A67 67 0 0 1 26-62Z" fill="#1668d6" opacity=".35" visibility="hidden"/><circle r="9" fill="#1668d6" stroke="#fff" stroke-width="3"/></svg>' }) });
+
+function drawPins() {
+  for (const [id, m] of pins) if (!pts.some(p => p.id === id)) { m.remove(); pins.delete(id); }
+  for (const p of pts) {
+    let m = pins.get(p.id);
+    if (!m) {
+      m = L.marker([p.lat, p.lng], { draggable: true, icon: L.divIcon({ className: 'pin' }) }).addTo(map).bindTooltip('', { permanent: true, direction: 'top', offset: [0, -48] });
+      m.on('click', () => select(p.id));
+      m.on('dragstart', () => select(p.id));
+      m.on('drag', () => { const l = m.getLatLng(); p.lat = l.lat; p.lng = l.lng; drawLine(); facts(); });
+      m.on('dragend', () => { p.el = null; save(); elevations(); });
+      pins.set(p.id, m);
+    }
+    m.setLatLng([p.lat, p.lng]);
+    m.getElement()?.classList.toggle('on', p.id === sel);
+    m.setZIndexOffset(p.id === sel ? 400 : 0);
+    const t = document.createElement('span'); t.textContent = p.name || 'Bez nazwy';
+    m.getTooltip().options.offset = L.point(0, p.id === sel ? -66 : -48);
+    m.setTooltipContent(t);
+  }
+  drawLine();
+}
+function drawLine() { const p = cur(); line.setLatLngs(p && me ? [[me.lat, me.lng], [p.lat, p.lng]] : []); }
+
+function add(lat, lng, name) {
+  const p = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: name || 'Punkt ' + (Math.max(0, ...pts.map(p => +(/^Punkt (\d+)$/.exec(p.name) || [])[1] || 0)) + 1), lat, lng, el: null };
+  pts.push(p); const was = sel; sel = p.id; save(); render(); elevations();
+  toast('Dodano: ' + p.name, () => { pts = pts.filter(x => x !== p); sel = was; save(); render(); });
+}
+function select(id) { sel = id; save(); render(); }
+map.on('click', e => { if (!$('hits').hidden) { $('hits').hidden = true; return; } if (document.activeElement === $('name') || document.activeElement === $('q')) { document.activeElement.blur(); return; } const l = e.latlng.wrap(); add(l.lat, l.lng); });
+
+function chips(box) {
+  box.replaceChildren(...pts.map(p => { const b = document.createElement('button'); b.textContent = p.name || 'Bez nazwy'; b.setAttribute('aria-pressed', p.id === sel); b.onclick = () => { select(p.id); if (!cam) map.panTo([p.lat, p.lng]); }; return b; }));
+  box.hidden = pts.length < 2;
+  const on = box.querySelector('[aria-pressed=true]'); if (on) box.scrollLeft = on.offsetLeft - box.offsetLeft - 16;
+}
+function facts() {
+  const p = cur(); if (!p) return;
+  if (!me) { $('facts').textContent = gpsErr || 'Czekam na Twoją pozycję z GPS…'; return; }
+  const r = distBear(me, p);
+  $('facts').textContent = `${fmtD(r.d)} stąd, ${SIDES[Math.round(r.az / 45) % 8]} (${Math.round(r.az) % 360}°)`;
+}
+function render() {
+  if (!cur() && pts.length) sel = pts.at(-1).id;
+  const p = cur(); $('empty').hidden = !!p; $('point').hidden = !p;
+  if (p && document.activeElement !== $('name')) $('name').value = p.name;
+  chips($('chipsM')); chips($('chipsC')); drawPins(); facts(); buildPoles();
+  if (!cam) map.invalidateSize({ pan: false });
+}
+$('name').oninput = e => { const p = cur(); if (!p) return; p.name = e.target.value; save(); chips($('chipsM')); chips($('chipsC')); drawPins(); };
+$('name').onchange = () => { const p = cur(); if (p && !p.name.trim()) { p.name = 'Bez nazwy'; save(); } render(); };
+$('name').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
+$('del').onclick = () => {
+  const p = cur(), i = pts.indexOf(p); if (!p) return;
+  pts.splice(i, 1); sel = pts.at(-1)?.id ?? null; save(); render();
+  toast('Usunięto: ' + p.name, () => { pts.splice(i, 0, p); sel = p.id; save(); render(); });
+};
+let toastT;
+function toast(msg, undo) {
+  const t = $('toast'); t.firstElementChild.textContent = msg; t.lastElementChild.hidden = !undo;
+  t.lastElementChild.onclick = () => { t.hidden = true; undo(); };
+  t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 5000);
+}
+
+/* ---------- Szukanie ---------- */
+$('ff').onsubmit = async e => {
+  e.preventDefault(); const s = $('q').value.trim(), box = $('hits'); if (!s) return;
+  $('q').blur();
+  const c = /^(-?\d{1,2}(?:\.\d+)?)\s*[,; ]\s*(-?\d{1,3}(?:\.\d+)?)$/.exec(s);
+  if (c && Math.abs(c[1]) <= 90 && Math.abs(c[2]) <= 180) { box.hidden = true; map.setView([+c[1], +c[2]], 18); add(+c[1], +c[2]); return; }
+  const say = t => { const p = document.createElement('p'); p.textContent = t; box.replaceChildren(p); box.hidden = false; };
+  say('Szukam…');
+  try {
+    const b = map.getBounds(), r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=pl&viewbox=' + [b.getWest(), b.getNorth(), b.getEast(), b.getSouth()] + '&q=' + encodeURIComponent(s));
+    if (!r.ok) throw 0;
+    const hits = await r.json(); if (!hits.length) return say('Nic nie znaleziono. Spróbuj dopisać miejscowość.');
+    box.replaceChildren(...hits.map(h => { const li = document.createElement('li'), a = document.createElement('button'); a.textContent = h.display_name;
+      a.onclick = () => { box.hidden = true; map.setView([+h.lat, +h.lon], 18); add(+h.lat, +h.lon, (h.name || h.display_name.split(',').slice(0, 2).join(',')).slice(0, 60)); }; li.append(a); return li; }));
+  } catch { say('Wyszukiwarka nie odpowiada. Sprawdź internet i spróbuj ponownie.'); }
+};
+$('q').oninput = () => { if (!$('q').value) $('hits').hidden = true; };
+
+/* ---------- GPS ---------- */
+let watch = null, follow = !last, wantHere = false;
+function startGps() {
+  if (!navigator.geolocation || !isSecureContext) { gpsErr = 'Pozycja i kamera działają tylko pod adresem https://'; facts(); return; }
+  if (watch !== null) return;
+  watch = navigator.geolocation.watchPosition(g => {
+    const n = { lat: g.coords.latitude, lng: g.coords.longitude, acc: Math.max(g.coords.accuracy, 1), t: g.timestamp }; gpsErr = '';
+    if (me) {                                                // wygładzanie: ufaj dokładniejszym odczytom, zakładając spacer do ok. 3 m/s
+      const v = me.v + Math.max(0, n.t - me.t) / 1000 * 9, k = distBear(me, n).d > 60 ? 1 : v / (v + n.acc ** 2);
+      me = { lat: me.lat + k * (n.lat - me.lat), lng: me.lng + k * (n.lng - me.lng), acc: n.acc, t: n.t, v: (1 - k) * v || n.acc ** 2 };
+    } else me = { ...n, v: n.acc ** 2 };
+    const d = new Date(); decl = declination(me.lat, me.lng, d.getFullYear() + d.getMonth() / 12);
+    meMk.setLatLng([me.lat, me.lng]).addTo(map); acc.setLatLng([me.lat, me.lng]).setRadius(me.acc).addTo(map);
+    if (follow) { follow = false; map.setView([me.lat, me.lng], Math.max(map.getZoom(), 17)); }
+    if (wantHere) { wantHere = false; add(me.lat, me.lng); }
+    drawLine(); facts(); elevations();
+  }, e => {
+    if (e.code === 1) { gpsErr = blocked('geolocation') ? 'Serwer blokuje pozycję nagłówkiem Permissions-Policy' : 'Brak zgody na lokalizację. Włącz ją w ustawieniach strony w przeglądarce.'; navigator.geolocation.clearWatch(watch); watch = null; }
+    else if (!me) gpsErr = 'Nie mam jeszcze sygnału GPS. Wyjdź na otwartą przestrzeń.';
+    facts();
+  }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
+}
+const blocked = f => { const p = document.permissionsPolicy || document.featurePolicy; return !!p && !p.allowsFeature(f); };
+$('locate').onclick = () => { startGps(); motion(); if (me) map.setView([me.lat, me.lng], Math.max(map.getZoom(), 17)); else { follow = true; toast(gpsErr || 'Szukam Twojej pozycji…'); } };
+$('here0').onclick = () => { startGps(); if (me) add(me.lat, me.lng); else { wantHere = follow = true; toast(gpsErr || 'Szukam Twojej pozycji…'); } };
+
+/* ---------- Wysokość terenu: dzięki niej tyczka na wzgórzu stoi na wzgórzu ---------- */
+let elBusy = false, elNext = 0;
+async function elevations() {
+  if (!me || elBusy || Date.now() < elNext) return;
+  const moved = !meElev || distBear(meElev, me).d > 60, need = pts.filter(p => p.el == null).slice(0, 90);
+  if (!moved && !need.length) return;
+  elBusy = true; const at = { lat: me.lat, lng: me.lng }, all = [at, ...need.map(p => ({ lat: p.lat, lng: p.lng }))];
+  try {
+    const r = await fetch('https://api.open-meteo.com/v1/elevation?latitude=' + all.map(p => p.lat.toFixed(5)) + '&longitude=' + all.map(p => p.lng.toFixed(5)));
+    if (!r.ok) throw 0;
+    const e = (await r.json()).elevation; meElev = { ...at, el: e[0] };
+    need.forEach((p, i) => { if (p.lat === all[i + 1].lat && p.lng === all[i + 1].lng) p.el = e[i + 1]; }); save();
+  } catch { elNext = Date.now() + 30000; }                   // bez internetu: zakładamy płaski teren
+  elBusy = false;
+}
+function rise(p, d) {                                        // kąt w górę lub w dół do podstawy punktu
+  let h = -1.5;                                              // telefon trzymany ok. 1,5 m nad ziemią
+  if (p.el != null && meElev) h += (p.el - meElev.el) * clamp((d - 60) / 140, 0, 1);  // blisko siatka wysokości jest zbyt zgrubna
+  return Math.atan2(h - d * d * .87 / 12742000, Math.max(d, 3));                       // z krzywizną Ziemi
+}
+
+/* ---------- Kompas ---------- */
+let iosOff = null, asked = false;
+function onOri(e) {
+  if (e.alpha == null || e.beta == null) return;
+  let al = e.alpha;
+  if (e.webkitCompassHeading != null) { if (iosOff === null || (Math.abs(e.beta) < 60 && Math.abs(e.gamma) < 30)) iosOff = -e.webkitCompassHeading - al; al += iosOff; absolute = true; }
+  else if (e.type === 'deviceorientationabsolute' || e.absolute) absolute = true;
+  else return;                                               // odczyt bez północy jest dla nas bezużyteczny
+  qRaw = euler(al, e.beta, e.gamma);
+}
+async function motion() {
+  const D = window.DeviceOrientationEvent;                   // iPhone i część wersji Chrome pytają o zgodę, zawsze po dotknięciu
+  if (q || asked || !D?.requestPermission) return;
+  try { asked = true; asked = await D.requestPermission() === 'granted'; } catch { asked = false; }
+}
+function smooth(now) {
+  if (!qRaw) return;
+  const dt = Math.min(.1, (now - qTime) / 1000); qTime = now;
+  if (!q) { q = qRaw; return; }
+  let dot = q[0]*qRaw[0] + q[1]*qRaw[1] + q[2]*qRaw[2] + q[3]*qRaw[3], s = dot < 0 ? -1 : 1;
+  const ang = 2 * Math.acos(Math.min(1, Math.abs(dot))) / RAD;                          // stoisz: mocno wygładzaj; obracasz się: nadążaj
+  const k = 1 - Math.exp(-dt / (ang > 8 ? .05 : .05 + .15 * (1 - ang / 8)));
+  q = q.map((v, i) => v + k * (s * qRaw[i] - v)); const n = Math.hypot(...q); q = q.map(v => v / n);
+}
+function heading(flat) {                                     // geograficzny kierunek patrzenia
+  if (!q) return null;
+  const t = screenAngle(), c = rot(q, [0, 0, -1]), u = rot(q, [Math.sin(t), Math.cos(t), 0]);
+  const steep = Math.hypot(c[0], c[1]) < .25, w = flat ? 1 : steep ? (c[2] < 0 ? 1 : -1) : 0;
+  return (Math.atan2(c[0] + w * u[0], c[1] + w * u[1]) / RAD + decl + fix + 720) % 360;
+}
+
+/* ---------- Kamera ---------- */
+async function openCam() {
+  cam = true; calib = false; camErr = ''; camStart = performance.now(); $('toast').hidden = true;
+  $('mapView').hidden = true; $('camView').hidden = false; $('cal').hidden = true; $('aim').hidden = false;
+  chips($('chipsC')); buildPoles(); startGps();
+  const m = motion(); await startVideo(); await m;
+  try { lock = await navigator.wakeLock?.request('screen'); } catch {}
+}
+async function startVideo() {
+  if (!navigator.mediaDevices?.getUserMedia) { camErr = 'Kamera działa tylko pod adresem https://'; return; }
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    if (!cam || document.hidden) { s.getTracks().forEach(t => t.stop()); return; }
+    stopVideo(); stream = s; $('vid').srcObject = s; camErr = ''; $('vid').play().catch(() => {});
+  } catch (e) {
+    camErr = blocked('camera') ? 'Serwer blokuje kamerę nagłówkiem Permissions-Policy. Zezwól w nim na camera, geolocation, gyroscope, accelerometer i magnetometer.'
+      : e.name === 'NotAllowedError' ? 'Brak zgody na kamerę. Dotknij ikony obok adresu strony i zezwól na kamerę.'
+      : e.name === 'NotReadableError' ? 'Kamery używa inna aplikacja. Zamknij ją i spróbuj ponownie.' : 'Nie udało się włączyć kamery (' + e.name + ').';
+  }
+}
+function stopVideo() { stream?.getTracks().forEach(t => t.stop()); stream = null; }
+function closeCam() { cam = false; stopVideo(); lock?.release?.(); lock = null; $('camView').hidden = true; $('mapView').hidden = false; render(); }
+$('toCam').onclick = () => { history.pushState({ cam: 1 }, ''); openCam(); };
+$('toMap').onclick = () => history.state?.cam ? history.back() : closeCam();
+addEventListener('popstate', () => { if (cam) closeCam(); });
+document.addEventListener('visibilitychange', async () => {
+  if (!cam) return;
+  if (document.hidden) stopVideo(); else { await startVideo(); try { lock = await navigator.wakeLock?.request('screen'); } catch {} }
+});
+
+const poles = new Map();
+function buildPoles() {
+  $('poles').replaceChildren(); poles.clear();
+  for (const p of pts) {
+    const e = document.createElement('div'); e.className = 'pole' + (p.id === sel ? ' on' : ''); e.innerHTML = '<u></u><i></i><b></b>'; e.style.display = 'none';
+    e.onclick = () => { if (!calib) select(p.id); }; $('poles').append(e); poles.set(p.id, e);
+  }
+}
+function focal(W, H) {                                       // ogniskowa w pikselach ekranu, z uwzględnieniem przycięcia obrazu
+  const v = $('vid'), vw = v.videoWidth || (W > H ? 16 : 9), vh = v.videoHeight || (W > H ? 9 : 16);
+  return Math.max(vw, vh) * Math.max(W / vw, H / vh) / 2 / Math.tan(fov * RAD / 2);
+}
+const put = (id, t) => { if ($(id).textContent !== t) $(id).textContent = t; };
+let hit = false;
+function frame(now) {
+  requestAnimationFrame(frame); smooth(now);
+  if (!cam) { const h = heading(true), c = meMk.getElement()?.querySelector('.cone'); if (c && h !== null) { c.setAttribute('visibility', 'visible'); c.setAttribute('transform', `rotate(${h.toFixed(1)})`); } return; }
+  const W = innerWidth, H = innerHeight, f = focal(W, H), hd = heading(false), p = cur();
+  const note = camErr || gpsErr || (!me ? 'Szukam Twojej pozycji z GPS…' : !q && now - camStart > 3000 ? 'Nie dostaję danych z kompasu. Sprawdź, czy przeglądarka ma dostęp do czujników ruchu i czy telefon ma kompas.' : '');
+  $('note').hidden = !note; put('note', note);
+  $('arrow').hidden = true;
+  if (!me || !q) { for (const e of poles.values()) e.style.display = 'none'; put('say', p ? p.name : ''); put('sub', me && p ? fmtD(distBear(me, p).d) : ''); drawTape(null, f, W, []); return; }
+  const seen = pts.map(p => ({ p, ...distBear(me, p) })).sort((a, b) => a.d - b.d), boxes = [];
+  let mine = null;
+  for (const s of seen) {
+    const e = poles.get(s.p.id), az = (s.az - decl - fix) * RAD, el = rise(s.p, s.d); if (!e) continue;
+    const at = a => toScreen([Math.sin(az) * Math.cos(a), Math.cos(az) * Math.cos(a), Math.sin(a)], q, f, W, H);
+    const o = at(el), up = at(el + .02), on = s.p.id === sel;
+    s.on = o.z > 0 && o.x > -20 && o.x < W + 20 && o.y > -80 && o.y < H + 600;
+    s.x = o.x; if (on) mine = s;
+    if (o.z <= .05 || o.x < -200 || o.x > W + 200 || Math.abs(o.y) > 4 * H) { e.style.display = 'none'; continue; }
+    let h = clamp(f * 2.5 / Math.max(s.d, 3), on ? 110 : 66, on ? 260 : 200); const w = on ? 170 : 130;
+    if (o.y > H - 150) h = Math.max(h, o.y - H + 380);       // podstawa za dolną krawędzią: podnieś etykietę nad panel
+    while (boxes.some(b => Math.abs(b.x - o.x) < (b.w + w) / 2 && Math.abs(b.y - (o.y - h)) < 34)) h += 34;
+    boxes.push({ x: o.x, y: o.y - h, w });
+    e.style.display = ''; e.style.zIndex = on ? 9999 : 5000 - boxes.length;
+    e.style.transform = `translate(${o.x.toFixed(1)}px,${o.y.toFixed(1)}px) rotate(${Math.atan2(up.x - o.x, o.y - up.y).toFixed(4)}rad)`;
+    e.children[1].style.height = h + 'px'; e.children[2].style.bottom = h - 2 + 'px';
+    const t = (s.p.name || 'Bez nazwy') + ', ' + fmtD(s.d); if (e.children[2].textContent !== t) e.children[2].textContent = t;
+  }
+  drawTape(hd, f, W, seen);
+  if (mine) {
+    const turn = wrap(mine.az - hd), a = Math.abs(turn), near = mine.d < Math.max(8, me.acc * 1.2);
+    if (near) { put('say', 'Jesteś na miejscu'); put('sub', `${p.name} jest w promieniu ok. ${Math.round(me.acc + mine.d)} m. Bliżej GPS już nie pomoże.`); }
+    else {
+      put('say', a < 4 ? 'Prosto przed Tobą' : `Obróć się ${Math.round(a)}° w ${turn > 0 ? 'prawo' : 'lewo'}`);
+      const err = Math.atan2(me.acc, mine.d) / RAD;
+      put('sub', `${p.name}, ${fmtD(mine.d)}. ` + (err > 12 ? `GPS ±${Math.round(me.acc)} m, więc kierunek jest przybliżony.` : `Dokładność GPS ±${Math.round(me.acc)} m.`));
+      if (!mine.on && a > 8) { const r = turn > 0, A = $('arrow'); A.hidden = false; A.style.left = r ? 'auto' : '14px'; A.style.right = r ? '14px' : 'auto'; A.firstElementChild.style.transform = r ? '' : 'scaleX(-1)'; }
+    }
+    if (a < 3 && !near) { if (!hit) { hit = true; navigator.vibrate?.(40); } } else if (a > 8) hit = false;
+  }
+}
+
+function drawTape(hd, f, W, seen) {
+  const c = $('tape'), dpr = devicePixelRatio || 1, H = c.clientHeight; if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H); if (hd === null) return;
+  const px = f * RAD, top = H - 56; g.textAlign = 'center'; g.fillStyle = g.strokeStyle = '#fff'; g.lineWidth = 2;
+  const N = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
+  for (let a = Math.ceil((hd - W / 2 / px) / 5) * 5; a <= hd + W / 2 / px; a += 5) {
+    const x = W / 2 + (a - hd) * px, k = (a % 360 + 360) % 360, big = k % 15 === 0;
+    g.globalAlpha = big ? 1 : .55; g.beginPath(); g.moveTo(x, H); g.lineTo(x, H - (big ? 13 : 7)); g.stroke();
+    if (big) { g.font = (N[k] ? '700 20px ' : '500 14px ') + '"Barlow Semi Condensed",sans-serif'; g.fillText(N[k] || k + '°', x, top + 34); }
+  }
+  g.globalAlpha = 1;
+  for (const s of seen) { const on = s.p.id === sel, x = clamp(W / 2 + wrap(s.az - hd) * px, 8, W - 8), z = on ? 9 : 6; g.fillStyle = on ? '#ff2d4d' : '#fff'; g.beginPath(); g.moveTo(x - z, top + 2); g.lineTo(x + z, top + 2); g.lineTo(x, top + 2 + z * 1.4); g.fill(); }
+}
+
+/* ---------- Poprawianie kierunku ---------- */
+const showFov = () => { $('fov').value = fov; $('fovT').textContent = fov + '°'; };
+$('fov').oninput = e => { fov = +e.target.value; store('tyczki-fov', fov); showFov(); }; showFov();
+$('toCal').onclick = () => { calib = true; $('aim').hidden = true; $('cal').hidden = false; };
+$('calOk').onclick = () => { calib = false; $('aim').hidden = false; $('cal').hidden = true; };
+$('calReset').onclick = () => { fix = 0; fov = 63; store('tyczki-fov', fov); showFov(); };
+let dragX = null;
+$('camView').addEventListener('pointerdown', e => { if (calib && !e.target.closest('#hud')) dragX = e.clientX; });
+addEventListener('pointermove', e => { if (dragX === null) return; fix = wrap(fix - (e.clientX - dragX) / (focal(innerWidth, innerHeight) * RAD)); dragX = e.clientX; });
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => dragX = null);
+
+render(); startGps(); for (const t of ['deviceorientationabsolute', 'deviceorientation']) addEventListener(t, onOri);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
